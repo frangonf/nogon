@@ -35,7 +35,7 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          if git diff --quiet "$BASE_SHA" HEAD -- '*.go' 'cmd/testdata/zim/**' 'scripts/test_windows_service.ps1' 'go.mod' 'go.sum' '.goreleaser*.yml' 'Dockerfile' 'compose.yml' 'contrib/systemd/**' 'contrib/winget/**' 'scripts/fetch_dataset.sh' '.github/workflows/*.yml' '.forgejo/workflows/*.yml' 'webui/**' 'package.json' 'package-lock.json' '.github/workflows/test.yml'; then
+          if git diff --quiet "$BASE_SHA" HEAD -- '*.go' 'cmd/testdata/zim/**' 'scripts/test_windows_service.ps1' 'go.mod' 'go.sum' '.goreleaser*.yml' 'Dockerfile' 'compose.yml' 'contrib/systemd/**' 'contrib/winget/**' 'scripts/fetch_dataset.sh' '.github/workflows/*.yml' '.forgejo/workflows/*.yml' 'webui/**' 'package.json' 'package-lock.json' 'server/extractor/extractors/defuddle/bridge/**' '.github/workflows/test.yml'; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
@@ -56,6 +56,11 @@ jobs:
       - name: Build SPA
         if: steps.changes.outputs.skip != 'true'
         run: npm ci && sh webui/build.sh
+
+      - name: Test Defuddle bridge
+        if: steps.changes.outputs.skip != 'true'
+        working-directory: server/extractor/extractors/defuddle/bridge
+        run: npm ci && npm test && npm run build
 
       - name: Run Go tests
         if: steps.changes.outputs.skip != 'true'
