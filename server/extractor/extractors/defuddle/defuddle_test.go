@@ -3,6 +3,8 @@ package defuddle
 
 import (
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -14,7 +16,10 @@ import (
 // path. The stub selects its behavior from markers in the input HTML.
 func buildStub(t *testing.T) string {
 	t.Helper()
-	bin := t.TempDir() + "/stub-bridge"
+	bin := filepath.Join(t.TempDir(), "stub-bridge")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
 	out, err := exec.Command("go", "build", "-o", bin, "./testdata/stub").CombinedOutput()
 	if err != nil {
 		t.Fatalf("building stub bridge: %v: %s", err, out)
