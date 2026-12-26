@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,6 +19,7 @@ import (
 
 	"github.com/asciimoo/nogon/config"
 	"github.com/asciimoo/nogon/logging"
+	"github.com/asciimoo/nogon/server/extractor/internal/jobs"
 	"github.com/asciimoo/nogon/server/extractor/sdk"
 )
 
@@ -34,7 +34,7 @@ const (
 type YtdlpExtractor struct {
 	cfg      *sdk.Config
 	cache    sync.Map // URL -> *cachedInfo
-	jobSlots chan struct{}
+	jobSlots jobs.Slots
 }
 
 func (e *YtdlpExtractor) Name() string {
@@ -215,6 +215,7 @@ func (e *YtdlpExtractor) SetConfig(c *sdk.Config) error {
 			return fmt.Errorf("unknown option %q", k)
 		}
 	}
+	maxJobs := defaultMaxConcurrentJobs
 	for _, option := range e.OptionMetadata() {
 		value, present := c.Options[option.Key]
 		if !present {
@@ -224,7 +225,10 @@ func (e *YtdlpExtractor) SetConfig(c *sdk.Config) error {
 		if message != "" {
 			return config.FieldError{Path: "extractors.ytdlp.options." + option.Key, Code: "invalid_value", Message: message}
 		}
-		if option.Key == "extra_domains" {
+		switch option.Key {
+		case "max_concurrent_jobs":
+			maxJobs = normalized.(int)
+		case "extra_domains":
 			for _, item := range normalized.([]any) {
 				domain := item.(string)
 				u, err := url.Parse("https://" + domain)
@@ -234,57 +238,9 @@ func (e *YtdlpExtractor) SetConfig(c *sdk.Config) error {
 			}
 		}
 	}
-	maxJobs, err := maxConcurrentJobs(c.Options)
-	if err != nil {
-		return err
-	}
-	var jobSlots chan struct{}
-	if maxJobs > 0 {
-		jobSlots = make(chan struct{}, maxJobs)
-	}
 	e.cfg = c
-	e.jobSlots = jobSlots
+	e.jobSlots = jobs.New(maxJobs)
 	return nil
-}
-
-func maxConcurrentJobs(options map[string]any) (int, error) {
-	value, ok := options["max_concurrent_jobs"]
-	if !ok {
-		return defaultMaxConcurrentJobs, nil
-	}
-	var jobs int
-	switch value := value.(type) {
-	case int:
-		jobs = value
-	case float64:
-		jobs = int(value)
-		if float64(jobs) != value {
-			return 0, errors.New("max_concurrent_jobs must be an integer")
-		}
-	default:
-		return 0, errors.New("max_concurrent_jobs must be an integer")
-	}
-	if jobs < 0 {
-		return 0, errors.New("max_concurrent_jobs must not be negative")
-	}
-	return jobs, nil
-}
-
-func (e *YtdlpExtractor) runJob(ctx context.Context, job func() error) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	jobSlots := e.jobSlots
-	if jobSlots == nil {
-		return job()
-	}
-	select {
-	case jobSlots <- struct{}{}:
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	defer func() { <-jobSlots }()
-	return job()
 }
 
 func (e *YtdlpExtractor) binary() string {
@@ -440,7 +396,7 @@ func (e *YtdlpExtractor) fetchInfo(ctx context.Context, videoURL string) (*video
 
 	var out []byte
 	var stderr bytes.Buffer
-	err := e.runJob(ctx, func() error {
+	err := e.jobSlots.Run(ctx, func() error {
 		ctx, cancel := context.WithTimeout(ctx, e.timeout())
 		defer cancel()
 

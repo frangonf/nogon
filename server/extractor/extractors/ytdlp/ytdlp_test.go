@@ -697,12 +697,12 @@ func TestConcurrentJobLimit(t *testing.T) {
 
 	for range 3 {
 		go func() {
-			if err := e.runJob(context.Background(), func() error {
+			if err := e.jobSlots.Run(context.Background(), func() error {
 				started <- struct{}{}
 				<-release
 				return nil
 			}); err != nil {
-				t.Errorf("runJob() error = %v", err)
+				t.Errorf("Run() error = %v", err)
 			}
 			done <- struct{}{}
 		}()
@@ -755,24 +755,24 @@ func TestRunJobCancelsWhileWaitingForSlot(t *testing.T) {
 	done := make(chan error, 1)
 	called := false
 	go func() {
-		done <- e.runJob(ctx, func() error {
+		done <- e.jobSlots.Run(ctx, func() error {
 			called = true
 			return nil
 		})
 	}()
 	select {
 	case err := <-done:
-		t.Fatalf("runJob() returned before cancellation: %v", err)
+		t.Fatalf("Run() returned before cancellation: %v", err)
 	case <-time.After(50 * time.Millisecond):
 	}
 	cancel()
 	select {
 	case err := <-done:
 		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("runJob() error = %v, want context.Canceled", err)
+			t.Fatalf("Run() error = %v, want context.Canceled", err)
 		}
 	case <-time.After(time.Second):
-		t.Fatal("runJob() did not return after cancellation")
+		t.Fatal("Run() did not return after cancellation")
 	}
 	if called {
 		t.Fatal("canceled queued job ran")
