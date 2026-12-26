@@ -325,14 +325,11 @@
     }
   });
 
-  // Reload when the user picks a different extractor.
-  $effect(() => {
-    const name = extractorName;
-    const selectedDocumentId = documentId;
-    if (url && name) {
-      loadContent(url, hintTitle, name, null, selectedDocumentId);
-    }
-  });
+  function selectExtractor(name: string) {
+    if (name === extractorName) return;
+    extractorName = name;
+    void loadContent(url, hintTitle, name, viewingVersion?.id ?? null);
+  }
 
   async function loadContent(
     u: string,
@@ -605,13 +602,9 @@
                   {#if extractorsLoading}
                     <p class="font-inter text-text-brand-muted text-xs">Loading…</p>
                   {:else if availableExtractors.length}
-                    <DropdownMenu.RadioGroup
-                      value={extractorName || availableExtractors[0].name}
-                      onValueChange={(v) => {
-                        extractorName = v;
-                      }}
-                    >
-                      {#each availableExtractors as ext, i (ext.name)}
+                    <DropdownMenu.RadioGroup value={extractorName} onValueChange={selectExtractor}>
+                      <DropdownMenu.RadioItem value="">Automatic</DropdownMenu.RadioItem>
+                      {#each availableExtractors as ext (ext.name)}
                         <DropdownMenu.RadioItem value={ext.name}>{ext.name}</DropdownMenu.RadioItem>
                       {/each}
                     </DropdownMenu.RadioGroup>

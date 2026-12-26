@@ -2278,22 +2278,51 @@ test('preview errors do not offer unusable or unsafe original links', async ({ p
   }
 });
 
-test('retry preserves an explicitly selected extractor', async ({ page }) => {
+test('retry preserves an explicitly selected extractor until Automatic is selected', async ({
+  page,
+}) => {
   const requests: URLSearchParams[] = [];
+  let failNextSelection = true;
+  const archived = { ...preview, version_id: 7, version_created_at: '2023-11-14T22:13:20Z' };
   await page.route('**/api/preview?**', async (route) => {
-    requests.push(new URL(route.request().url()).searchParams);
-    if (requests.length === 2) await route.fulfill({ status: 500 });
-    else await route.fulfill({ json: preview });
+    const params = new URL(route.request().url()).searchParams;
+    requests.push(params);
+    if (params.has('extractor') && failNextSelection) {
+      failNextSelection = false;
+      return route.fulfill({ status: 500 });
+    }
+    return route.fulfill({
+      json: params.has('extractor')
+        ? archived
+        : { ...archived, content: '<p>Automatic preview</p>' },
+    });
   });
-  await page.goto(previewPath());
-  await page.getByRole('button', { name: 'Change extractor' }).click();
-  await page.getByRole('menuitemradio', { name: 'readability', exact: true }).click();
+  await page.goto(previewPath(original, 7));
+  const menu = page.getByRole('button', { name: 'Change extractor' });
+  const automatic = page.getByRole('menuitemradio', { name: 'Automatic', exact: true });
+  const readability = page.getByRole('menuitemradio', { name: 'readability', exact: true });
+  await expect(page.getByText('Automatic preview', { exact: true })).toBeVisible();
+  await menu.click();
+  await expect(automatic).toBeChecked();
+  const initial = requests.at(-1)!;
+  expect(initial.has('extractor')).toBe(false);
+  expect(initial.get('version')).toBe('7');
+  requests.length = 0;
+  await readability.click();
   await expect(page.getByRole('alert')).toContainText('Could not load this preview.');
   await page.getByRole('button', { name: 'Retry', exact: true }).click();
   await expect(page.getByText('Saved article content', { exact: true })).toBeVisible();
+  expect(requests).toHaveLength(2);
+  expect(requests[0].get('extractor')).toBe('readability');
+  expect(requests[0].get('version')).toBe('7');
+  expect(requests[1].toString()).toBe(requests[0].toString());
+
+  await menu.click();
+  await expect(readability).toBeChecked();
+  await automatic.click();
+  await expect(page.getByText('Automatic preview', { exact: true })).toBeVisible();
   expect(requests).toHaveLength(3);
-  expect(requests[1].get('extractor')).toBe('readability');
-  expect(requests[2].toString()).toBe(requests[1].toString());
+  expect(requests[2].toString()).toBe(initial.toString());
 });
 
 test('a delayed preview failure does not replace a newly selected document', async ({ page }) => {

@@ -303,7 +303,7 @@ func (r *Registry) ExtractContext(ctx context.Context, d *document.Document) err
 			}
 		}
 	}
-	for _, e := range extractors {
+	for _, e := range automaticChain(extractors, d) {
 		if !e.GetConfig().Enable || !e.Capabilities().Extract {
 			continue
 		}
@@ -375,7 +375,9 @@ func (r *Registry) PreviewContext(ctx context.Context, d *document.Document, nam
 	}
 	extractors := r.Extractors()
 	start := 0
-	if name != "" {
+	if name == "" {
+		extractors = automaticChain(extractors, d)
+	} else {
 		lower := strings.ToLower(name)
 		found := false
 		for i, e := range extractors {
