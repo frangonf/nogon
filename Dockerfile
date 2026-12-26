@@ -1,7 +1,9 @@
 # syntax=docker/dockerfile:1
 
+FROM node:26-alpine3.24@sha256:dd6f241b9c59c6b93629e3b597f4581a834bce342b9834a68cd6cb264abe113f AS node-base
+
 # Build the frontend with only the workspaces required by the embedded app.
-FROM node:26-alpine3.24@sha256:dd6f241b9c59c6b93629e3b597f4581a834bce342b9834a68cd6cb264abe113f AS frontend
+FROM node-base AS frontend
 
 WORKDIR /app
 
@@ -52,7 +54,7 @@ RUN --mount=type=cache,id=nogon-go-mod,target=/go/pkg/mod,sharing=locked \
 # the checksums published with that release.
 FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS ytdlp
 
-ARG TARGETARCH=amd64
+ARG TARGETARCH
 ARG YT_DLP_VERSION=2026.07.04
 
 RUN set -eux; \
@@ -74,19 +76,21 @@ RUN set -eux; \
     sha256sum -c /tmp/checksums; \
     chmod 0755 /usr/local/bin/yt-dlp
 
-# Compile the defuddle-bridge script into a standalone binary so the runtime
-# image needs no JavaScript runtime. Mirrors the ytdlp stage: defuddle
-# remains disabled by default and is enabled through extractor configuration.
+# Install the same locked bridge dependencies as the Node tests.
+FROM node-base AS defuddle-deps
+WORKDIR /src
+COPY server/extractor/extractors/defuddle/bridge/package.json \
+     server/extractor/extractors/defuddle/bridge/package-lock.json ./
+RUN --mount=type=cache,id=nogon-npm,target=/root/.npm,sharing=locked \
+    npm ci --omit=dev
+
+# Compile a standalone executable so the runtime image needs no separate JS runtime.
 FROM oven/bun:1.2-alpine@sha256:0841c588f6304300baf1d395ae339ce09a6e18c4b6a7cdd4fddcbdb87a2f096a AS defuddle
 
-ARG TARGETARCH=amd64
+ARG TARGETARCH
 
 WORKDIR /src
-# The Bun lockfile pins the production dependency graph used by the compiled
-# bridge; package-lock.json covers the Node/esbuild development path.
-COPY server/extractor/extractors/defuddle/bridge/package.json \
-     server/extractor/extractors/defuddle/bridge/bun.lock ./
-RUN bun install --production --frozen-lockfile
+COPY --from=defuddle-deps /src/ ./
 COPY server/extractor/extractors/defuddle/bridge/index.mjs ./
 RUN set -eux; \
     case "$TARGETARCH" in \
@@ -133,6 +137,11 @@ CMD ["listen"]
 # latest and vx.x.x
 FROM runtime AS release
 USER 65532:65532
+
+# Exercise the compiled bridge on each target architecture without fetching a page.
+RUN --network=none output="$(printf '%s\n' \
+    '{"url":"https://example.com/article","html":"<html><body><article><p>This offline article verifies that the installed bridge can extract a paragraph in the release image.</p></article></body></html>"}' \
+    | defuddle-bridge)" && printf '%s\n' "$output" | grep -q '"content_html":.*offline article'
 
 # latest-root and vx.x.x-root
 FROM runtime AS root

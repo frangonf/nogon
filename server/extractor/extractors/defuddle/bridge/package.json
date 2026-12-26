@@ -3,10 +3,10 @@
 	"version": "0.1.0",
 	"private": true,
 	"type": "module",
-	"description": "JSON stdin/stdout wrapper around defuddle for the Hister extractor.",
+	"description": "JSON stdin/stdout wrapper around Defuddle for the Nogon extractor.",
 	"license": "AGPL-3.0-or-later",
 	"engines": {
-		"node": ">=20"
+		"node": ">=20.19.0"
 	},
 	"scripts": {
 		"test": "node test.mjs",

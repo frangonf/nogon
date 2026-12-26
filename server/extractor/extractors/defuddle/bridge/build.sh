@@ -24,8 +24,8 @@ else
 		--bundle \
 		--platform=node \
 		--format=cjs \
-		--target=node20 \
+		--target=node20.19 \
 		--outfile="$OUT"
 	chmod +x "$OUT"
-	echo "built node script: $OUT (requires node >= 20)"
+	echo "built node script: $OUT (requires Node.js >= 20.19.0)"
 fi

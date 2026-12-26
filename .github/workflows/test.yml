@@ -60,7 +60,11 @@ jobs:
       - name: Test Defuddle bridge
         if: steps.changes.outputs.skip != 'true'
         working-directory: server/extractor/extractors/defuddle/bridge
-        run: npm ci && npm test && npm run build
+        run: |
+          npm ci
+          npm test
+          npm run build
+          npm test -- ./dist/defuddle-bridge
 
       - name: Run Go tests
         if: steps.changes.outputs.skip != 'true'
