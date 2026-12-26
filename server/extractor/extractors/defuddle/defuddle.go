@@ -53,6 +53,24 @@ func (e *DefuddleExtractor) Capabilities() sdk.Capabilities {
 func (e *DefuddleExtractor) OptionMetadata() []sdk.OptionMetadata {
 	return []sdk.OptionMetadata{
 		{
+			Key:         "mode",
+			Label:       "Extraction mode",
+			Description: "Prefer Defuddle, or try Readability first and use Defuddle to recover incomplete articles.",
+			Default:     "prefer",
+			Effect:      "runtime",
+			Schema: config.SettingSchema{
+				Type:        "string",
+				Control:     "select",
+				Collection:  "none",
+				Sensitivity: "none",
+				Choices:     []string{"prefer", "auto"},
+				ChoiceLabels: map[string]string{
+					"prefer": "Prefer Defuddle",
+					"auto":   "Automatic",
+				},
+			},
+		},
+		{
 			Key:            "binary",
 			Label:          "Executable",
 			Description:    "Defuddle bridge executable selected in the configuration file.",
@@ -155,6 +173,16 @@ func (e *DefuddleExtractor) Match(_ *sdk.Document) bool {
 // The bridge applies this limit to the entire JSON request on stdin.
 const maxBridgeInputBytes = 5 << 20
 
+// Automatic reports whether the registry should try Readability first.
+func (e *DefuddleExtractor) Automatic() bool {
+	return e.cfg != nil && e.cfg.Enable && e.cfg.Options["mode"] == "auto"
+}
+
+// Oversized rejects inputs that cannot fit even before JSON encoding.
+func Oversized(d *sdk.Document) bool {
+	return len(d.HTML)+len(d.URL) > maxBridgeInputBytes
+}
+
 var errInputTooLarge = fmt.Errorf("defuddle-bridge input exceeds %d bytes", maxBridgeInputBytes)
 
 // bridgeInput is the JSON payload sent to the bridge on stdin.
@@ -182,7 +210,7 @@ type bridgeOutput struct {
 // runBridge executes the defuddle-bridge binary with the page HTML on stdin
 // and decodes its JSON response.
 func (e *DefuddleExtractor) runBridge(ctx context.Context, d *sdk.Document) (bridgeOutput, error) {
-	if len(d.HTML)+len(d.URL) > maxBridgeInputBytes {
+	if Oversized(d) {
 		return bridgeOutput{}, errInputTooLarge
 	}
 

@@ -67,6 +67,12 @@ description: 'Understand and configure the built in content handlers used for in
 
   const defuddleOptions = [
     {
+      name: 'mode',
+      type: 'string',
+      defaultValue: 'prefer',
+      description: 'Use prefer to run Defuddle first or auto to try Readability before launching the bridge.',
+    },
+    {
       name: 'binary',
       type: 'string',
       defaultValue: 'defuddle-bridge',
@@ -442,9 +448,24 @@ Put the built executable on the server's PATH or set `binary` to its absolute
 path. Run `nogon doctor` after enabling the extractor to check that Nogon can
 find the executable.
 
-Nogon tries the next enabled extractor (normally Readability) if the bridge
-fails, returns fewer than 10 words or the request is too large to send.
-The 5 MiB limit covers the entire JSON request, including the URL and escaped HTML.
+When enabled, Defuddle defaults to `mode: prefer`. Nogon tries Defuddle
+before Readability, then falls back if the bridge fails, returns fewer than
+10 words or exceeds the 5 MiB request limit. This limit includes the URL and
+escaped HTML.
+
+Set `mode: auto` to try Readability first for indexing and automatic previews.
+Nogon checks for missing article paragraphs and excess text. For example, it
+tries the bridge if Readability retains less than half of at least five
+distinct paragraphs of 20 words or more. It samples up to 128 paragraphs,
+excluding navigation, captions and list items. This check is most useful on
+prose with clear word boundaries.
+
+If both extractors succeed, Nogon keeps Readability unless Defuddle improves
+the result. If one fails, Nogon can still use the other. Site-specific
+extractors keep their priority, and disabling Readability leaves Defuddle
+first among the generic extractors. In **Change extractor**, choose an
+extractor by name to try it first or **Automatic** to restore the configured
+order. Changing the mode does not rewrite previously indexed text.
 
 **Matches:** every page.
 
@@ -459,6 +480,7 @@ extractors:
   defuddle:
     enable: true
     options:
+      mode: auto
       binary: /usr/local/bin/defuddle-bridge
       timeout: 30
       max_concurrent_jobs: 2

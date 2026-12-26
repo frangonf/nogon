@@ -54,15 +54,20 @@ func qualityRegistry(t testing.TB, parser string) *Registry {
 		t.Skip("set NOGON_TEST_DEFUDDLE_BRIDGE to test the built bridge")
 	}
 	r := mustNewRegistry(&defuddle.DefuddleExtractor{})
+	options := map[string]any{"binary": binary}
+	if parser == "Automatic" {
+		r = NewDefaultRegistry()
+		options["mode"] = "auto"
+	}
 	if err := r.Init(map[string]*config.Extractor{
-		"defuddle": {Enable: true, Options: map[string]any{"binary": binary}},
+		"defuddle": {Enable: true, Options: options},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	return r
 }
 
-var qualityParsers = []string{"Readability", "Defuddle"}
+var qualityParsers = []string{"Readability", "Defuddle", "Automatic"}
 
 func TestExtractionQuality(t *testing.T) {
 	for _, parser := range qualityParsers {
