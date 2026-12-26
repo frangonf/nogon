@@ -70,19 +70,19 @@ description: 'Understand and configure the built in content handlers used for in
       name: 'binary',
       type: 'string',
       defaultValue: 'defuddle-bridge',
-      description: 'Path to the defuddle-bridge executable. Use this when the binary is not on PATH or to select a specific version.',
+      description: 'Name or path of the defuddle-bridge executable. Set this in the configuration file if the binary is outside PATH.',
     },
     {
       name: 'timeout',
       type: 'int',
       defaultValue: '10',
-      description: 'Seconds to wait for defuddle-bridge to finish before falling back to the next extractor.',
+      description: 'Seconds to allow each bridge process to finish, from 1 to 86400. Time spent waiting for a slot is excluded.',
     },
     {
       name: 'max_concurrent_jobs',
       type: 'int',
       defaultValue: '2',
-      description: 'Maximum number of defuddle-bridge processes running at once. Additional jobs wait for a slot. Set it to zero for no limit.',
+      description: 'Maximum number of bridge processes running at once, from 1 to 1024. Additional jobs wait for a slot. Set it to zero for no limit.',
     },
   ];
 </script>
@@ -425,17 +425,26 @@ unsupported media content is ignored.
 
 ### `defuddle`
 
-Generic article extractor backed by the [defuddle](https://github.com/kepano/defuddle)
-library, running as a separate `defuddle-bridge` binary. Removes navigation,
-ads, and other boilerplate before selecting the main content, which often
-produces cleaner text than Readability on modern, cluttered pages. Returns
-plain text for the index, sanitized HTML for previews, and author, publication
-date, site name, description, and image metadata. When extraction fails or
-returns too little content, the chain falls back to Readability.
+[Defuddle](https://github.com/kepano/defuddle) extracts articles from saved
+HTML. Nogon runs `defuddle-bridge` with Defuddle's network requests disabled,
+then converts the extracted HTML to searchable text and sanitizes it for
+previews. It also collects the author, publication date, site name, description,
+language and image when available.
 
-The extractor is **disabled by default** because it requires `defuddle-bridge`
-to be installed separately. The Docker image ships the binary at
-`/usr/local/bin/defuddle-bridge`.
+Defuddle is **disabled by default**. The Docker image includes
+`/usr/local/bin/defuddle-bridge`. For other installations, run `npm ci` and
+`npm run build` in `server/extractor/extractors/defuddle/bridge` with Node.js
+20.19 or later. With Bun installed, the build produces a standalone executable.
+On Windows, use Bun to build `dist/defuddle-bridge.exe`. On Linux and macOS,
+building without Bun produces a script that requires Node.js at runtime.
+
+Put the built executable on the server's PATH or set `binary` to its absolute
+path. Run `nogon doctor` after enabling the extractor to check that Nogon can
+find the executable.
+
+Nogon tries the next enabled extractor (normally Readability) if the bridge
+fails, returns fewer than 10 words or the request is too large to send.
+The 5 MiB limit covers the entire JSON request, including the URL and escaped HTML.
 
 **Matches:** every page.
 
