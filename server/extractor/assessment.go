@@ -23,8 +23,10 @@ const (
 
 // Fingerprint both ends of a paragraph. This tolerates edits in the middle,
 // such as removed footnotes, without counting a shared introduction as a match.
-type wordRun [8]uint64
-type paragraph struct{ first, last wordRun }
+type (
+	wordRun   [8]uint64
+	paragraph struct{ first, last wordRun }
+)
 
 type sourceEvidence struct {
 	paragraphs   map[paragraph]struct{}

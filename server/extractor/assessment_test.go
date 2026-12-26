@@ -43,8 +43,10 @@ func TestParagraphEvidenceSkipsClutterAndDuplicates(t *testing.T) {
 	body, text := assessmentParagraphs(1)
 	extra, _ := assessmentParagraphs(9)
 	markup := "<main>" + strings.Repeat(body, 6)
-	for _, tag := range []string{"aside", "nav", "footer", "header", "template", "figure", "dialog", "div hidden",
-		"div aria-hidden=true", "div role=navigation", `div style="color: red; DISPLAY: none !important"`} {
+	for _, tag := range []string{
+		"aside", "nav", "footer", "header", "template", "figure", "dialog", "div hidden",
+		"div aria-hidden=true", "div role=navigation", `div style="color: red; DISPLAY: none !important"`,
+	} {
 		markup += "<" + tag + ">" + extra + "</" + strings.Fields(tag)[0] + ">"
 	}
 	markup += "<ul><li>" + extra + "</li></ul>"
