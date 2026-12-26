@@ -40,16 +40,23 @@ func Extractors(c *config.Config) (*extractor.Registry, error) {
 
 // Dependencies checks executable availability without running an extractor.
 func Dependencies(r *extractor.Registry) []types.DiagnosticCheck {
+	executables := map[string]string{"Ytdlp": "yt-dlp", "Defuddle": "defuddle-bridge"}
 	checks := []types.DiagnosticCheck{}
 	for _, e := range r.List() {
-		if !e.Enabled || e.Name != "Ytdlp" {
+		tool, required := executables[e.Name]
+		if !e.Enabled || !required {
 			continue
 		}
-		check := types.DiagnosticCheck{Name: "extractor.ytdlp", Status: "ok", Message: "Configured yt-dlp executable is available"}
+		key := strings.ToLower(e.Name)
+		check := types.DiagnosticCheck{
+			Name:    "extractor." + key,
+			Status:  "ok",
+			Message: fmt.Sprintf("Configured %s executable is available", tool),
+		}
 		binary, _ := e.Options["binary"].(string)
 		if _, err := exec.LookPath(binary); err != nil {
 			check.Status = "error"
-			check.Message = "Install yt-dlp or set extractors.ytdlp.options.binary to an executable path"
+			check.Message = fmt.Sprintf("Install %s or set extractors.%s.options.binary to an executable path", tool, key)
 		}
 		checks = append(checks, check)
 	}

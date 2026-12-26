@@ -64,6 +64,27 @@ description: 'Understand and configure the built in content handlers used for in
       description: 'Additional domains to match this extractor. They should take the form "domain.tld", e.g. "vimeo.com". Check the yt-dlp repository for a full list of supported sites.'
     }
   ];
+
+  const defuddleOptions = [
+    {
+      name: 'binary',
+      type: 'string',
+      defaultValue: 'defuddle-bridge',
+      description: 'Name or path of the defuddle-bridge executable. Set this in the configuration file if the binary is outside PATH.',
+    },
+    {
+      name: 'timeout',
+      type: 'int',
+      defaultValue: '10',
+      description: 'Seconds to allow each bridge process to finish, from 1 to 86400. Time spent waiting for a slot is excluded.',
+    },
+    {
+      name: 'max_concurrent_jobs',
+      type: 'int',
+      defaultValue: '2',
+      description: 'Maximum number of bridge processes running at once, from 1 to 1024. Additional jobs wait for a slot. Set it to zero for no limit.',
+    },
+  ];
 </script>
 
 Extractors are the components responsible for turning raw HTML or file content
@@ -118,10 +139,10 @@ extractor is omitted from the config, its built-in defaults apply.
 
 Controls whether the extractor participates in the chain.
 
-| Value   | Effect                                                            |
-| ------- | ----------------------------------------------------------------- |
-| `true`  | Extractor is active. This is the default except for `ytdlp`.      |
-| `false` | Extractor is skipped for automatic indexing and preview selection |
+| Value   | Effect                                                                      |
+| ------- | --------------------------------------------------------------------------- |
+| `true`  | Extractor is active. This is the default except for `ytdlp` and `defuddle`. |
+| `false` | Extractor is skipped for automatic indexing and preview selection           |
 
 ### `options`
 
@@ -401,6 +422,47 @@ unsupported media content is ignored.
 `https://chatgpt.com/share/<conversation-id>` public shared, and
 `https://chatgpt.com/g/<gpt-id>/c/<conversation-id>` custom GPT conversation URLs
 (including `www.chatgpt.com`).
+
+### `defuddle`
+
+[Defuddle](https://github.com/kepano/defuddle) extracts articles from saved
+HTML. Nogon runs `defuddle-bridge` with Defuddle's network requests disabled,
+then converts the extracted HTML to searchable text and sanitizes it for
+previews. It also collects the author, publication date, site name, description,
+language and image when available.
+
+Defuddle is **disabled by default**. The Docker image includes
+`/usr/local/bin/defuddle-bridge`. For other installations, run `npm ci` and
+`npm run build` in `server/extractor/extractors/defuddle/bridge` with Node.js
+20.19 or later. With Bun installed, the build produces a standalone executable.
+On Windows, use Bun to build `dist/defuddle-bridge.exe`. On Linux and macOS,
+building without Bun produces a script that requires Node.js at runtime.
+
+Put the built executable on the server's PATH or set `binary` to its absolute
+path. Run `nogon doctor` after enabling the extractor to check that Nogon can
+find the executable.
+
+Nogon tries the next enabled extractor (normally Readability) if the bridge
+fails, returns fewer than 10 words or the request is too large to send.
+The 5 MiB limit covers the entire JSON request, including the URL and escaped HTML.
+
+**Matches:** every page.
+
+#### Options
+
+<ConfigReference items={defuddleOptions} />
+
+#### Example configuration
+
+```yaml
+extractors:
+  defuddle:
+    enable: true
+    options:
+      binary: /usr/local/bin/defuddle-bridge
+      timeout: 30
+      max_concurrent_jobs: 2
+```
 
 ### `readability`
 

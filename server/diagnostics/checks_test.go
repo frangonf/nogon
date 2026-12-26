@@ -66,21 +66,29 @@ func TestExtractorValidationAndDependencies(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
+		key            string
 		enabled        bool
 		binary, status string
 	}{
-		{true, binary, "ok"},
-		{true, filepath.Join(t.TempDir(), "missing-binary"), "error"},
-		{false, filepath.Join(t.TempDir(), "missing-binary"), "ok"},
+		{"ytdlp", true, binary, "ok"},
+		{"ytdlp", true, filepath.Join(t.TempDir(), "missing-binary"), "error"},
+		{"ytdlp", false, filepath.Join(t.TempDir(), "missing-binary"), "ok"},
+		{"defuddle", true, binary, "ok"},
+		{"defuddle", true, filepath.Join(t.TempDir(), "missing-binary"), "error"},
+		{"defuddle", false, filepath.Join(t.TempDir(), "missing-binary"), "ok"},
 	} {
-		c.Extractors = map[string]*config.Extractor{"ytdlp": {Enable: tc.enabled, Options: map[string]any{"binary": tc.binary}}}
+		c.Extractors = map[string]*config.Extractor{tc.key: {Enable: tc.enabled, Options: map[string]any{"binary": tc.binary}}}
 		r, err := Extractors(c)
 		if err != nil {
 			t.Fatal(err)
 		}
 		checks := Dependencies(r)
-		if len(checks) != 1 || checks[0].Status != tc.status {
-			t.Fatalf("enabled=%v checks=%v", tc.enabled, checks)
+		want := "extractors"
+		if tc.enabled {
+			want = "extractor." + tc.key
+		}
+		if len(checks) != 1 || checks[0].Name != want || checks[0].Status != tc.status {
+			t.Fatalf("%s enabled=%v checks=%v", tc.key, tc.enabled, checks)
 		}
 	}
 }

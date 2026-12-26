@@ -76,7 +76,7 @@ func downloadSubtitleForLang(ctx context.Context, e *YtdlpExtractor, info *video
 	args = append(args, e.cookieArgs()...)
 	args = append(args, info.WebpageURL)
 
-	err = e.runJob(ctx, func() error {
+	err = e.jobSlots.Run(ctx, func() error {
 		ctx, cancel := context.WithTimeout(ctx, e.timeout())
 		defer cancel()
 

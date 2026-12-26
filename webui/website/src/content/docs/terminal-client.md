@@ -116,8 +116,8 @@ path must exist, and unreadable files are reported instead of silently falling b
 `doctor` checks local configuration and enabled extractor executables, then verifies server
 connectivity and authentication. The server checks its own index version, analyzer and embedding
 configuration fingerprints, and extractor executables. This supports remote deployments without
-opening a local index. Currently, yt-dlp is the extractor that requires an external executable.
-The executable is located without running it. Doctor does not repair data or call an embedding provider.
+opening a local index. For enabled [extractors](extractors), Doctor locates `yt-dlp`
+and `defuddle-bridge` without running them. Doctor does not repair data or call an embedding provider.
 
 Server checks use `GET /api/diagnostics`. Token authentication is required when configured, including
 in public mode. Multi user deployments require an admin token. Older servers report a warning when
