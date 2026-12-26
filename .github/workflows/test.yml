@@ -116,7 +116,8 @@ jobs:
   app-browser-test:
     name: App browser tests
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The desktop and mobile suites run serially on one Playwright worker.
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
