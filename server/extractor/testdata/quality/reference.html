@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <title>Keeping two local backups</title>
+  <meta name="author" content="Ana Rivero">
+</head>
+<body>
+<nav><a href="/news">Newsletter archive</a></nav>
+<main><article>
+  <h1>Keeping two local backups</h1>
+  <p>The backup tool keeps one previous copy of each file by default. To retain two earlier versions, open the settings file and change the limit.</p>
+  <h2><code>backup.limit</code></h2>
+  <p>Set the maximum number of copies to keep on this disk. The oldest copy is removed only after the new copy is complete.</p>
+  <pre><code>backup.limit = 2
+backup.directory = "/data/local"</code></pre>
+  <p>Save your changes and restart the backup process. Check the <a href="/status">status report</a> after the next run to confirm the new limit.</p>
+  <script>window.reportTrackingEvent()</script>
+</article></main>
+<footer>Manage cookie preferences</footer>
+</body>
+</html>
