@@ -1,19 +1,35 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Protocol smoke tests for defuddle-bridge.
-//
-// Runs `node index.mjs` as a child process and asserts on the JSON protocol:
-// success shape, clutter removal, and failure semantics (bad JSON, missing or
-// invalid fields, oversized input). Exits non-zero on the first failure set.
+// Exercise the JSON protocol against the source or a built bridge.
 
+import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import path from 'node:path';
 
-const bridge = path.join(path.dirname(fileURLToPath(import.meta.url)), 'index.mjs');
+const source = fileURLToPath(new URL('./index.mjs', import.meta.url));
 const MAX_INPUT_BYTES = 5 * 1024 * 1024;
 
-// Synthetic, anonymized article fixture with nav/footer clutter.
-const FIXTURE = `<!doctype html>
+function bridgeCommand(path) {
+	if (!path) return [process.execPath, source];
+	if (process.platform !== 'win32') return [path];
+	// Windows cannot execute the Node bundle via its shebang.
+	if (existsSync(path + '.exe')) return [path + '.exe'];
+	return [process.execPath, path];
+}
+
+const bridge = bridgeCommand(process.argv[2]);
+
+function runBridge(input, [command, ...args] = bridge) {
+	const result = spawnSync(command, args, {
+		input,
+		encoding: 'utf8',
+		maxBuffer: 16 * 1024 * 1024,
+	});
+	if (result.error) throw result.error;
+	return result;
+}
+
+const html = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -29,76 +45,47 @@ const FIXTURE = `<!doctype html>
 <p>This is the main article paragraph and it has enough words for the content
 scoring heuristics to select the article element without any trouble at all.</p>
 <p>The second paragraph continues the main article body and includes
-<a href="https://example.com/x">an inline link</a> for text coverage.</p>
+<a href="/x">an inline link</a> for text coverage.</p>
 </article>
 <footer>Copyright Filler Text</footer>
 </body>
 </html>`;
 
-let failures = 0;
+const ok = runBridge(JSON.stringify({ url: 'https://example.com/article', html }));
+assert.equal(ok.status, 0, ok.stderr);
+assert.equal(ok.stderr, '');
+const out = JSON.parse(ok.stdout);
+assert.equal(out.title, 'Example Article Title');
+assert.ok(Number.isInteger(out.word_count) && out.word_count >= 20);
+assert.match(out.content_html, /main article paragraph/);
+assert.match(out.content_html, /href="https:\/\/example\.com\/x"/);
+assert.doesNotMatch(out.content_html, /SkipNavLabel|Copyright Filler Text/);
+assert.equal(out.language, 'en');
+assert.equal(out.metadata.author, 'Author Name');
+assert.equal(Date.parse(out.metadata.published), Date.parse('2026-01-15T10:00:00Z'));
 
-function check(name, condition, detail) {
-	if (condition) {
-		console.log(`ok - ${name}`);
-	} else {
-		failures++;
-		console.error(`FAIL - ${name}${detail ? `: ${detail}` : ''}`);
-	}
+// C2 Wiki prefers its live API even when the capture has content. Preload
+// a fetch stub in Node so a regression fails without contacting that API.
+const noFetch = 'data:text/javascript,' + encodeURIComponent(
+	'globalThis.fetch = () => { console.error("unexpected fetch"); process.exit(1); };'
+);
+const wiki = runBridge(JSON.stringify({ url: 'https://wiki.c2.com/?WikiWikiWeb', html }),
+	[process.execPath, '--import', noFetch, source]);
+assert.equal(wiki.status, 0, wiki.stderr);
+assert.match(JSON.parse(wiki.stdout).content_html, /main article paragraph/);
+
+function expectFailure(input, diagnostic) {
+	const result = runBridge(input);
+	assert.notEqual(result.status, 0);
+	assert.equal(result.stdout, '');
+	assert.match(result.stderr, diagnostic);
 }
 
-function runBridge(input) {
-	return spawnSync(process.execPath, [bridge], {
-		input,
-		encoding: 'utf8',
-		maxBuffer: 16 * 1024 * 1024,
-	});
-}
+expectFailure('this is not json', /JSON/);
+expectFailure('{}', /html/);
+expectFailure('{"html":42}', /html/);
+expectFailure('{"html":"page","url":false}', /url/);
+// The JSON envelope counts toward the byte limit.
+expectFailure(JSON.stringify({ html: 'x'.repeat(MAX_INPUT_BYTES) }), /size/);
 
-// 1. Success shape and content selection.
-const ok = runBridge(JSON.stringify({ url: 'https://example.com/article', html: FIXTURE }));
-check('success: exit code 0', ok.status === 0, `stderr: ${ok.stderr}`);
-check('success: stderr empty on success', ok.stderr === '', ok.stderr);
-let out = null;
-try {
-	out = JSON.parse(ok.stdout);
-} catch (e) {
-	check('success: stdout is valid JSON', false, `${e}\n${ok.stdout?.slice(0, 200)}`);
-}
-if (out) {
-	check('success: title', out.title === 'Example Article Title', `got ${JSON.stringify(out.title)}`);
-	check('success: word_count is a positive number', Number.isInteger(out.word_count) && out.word_count >= 20, `got ${JSON.stringify(out.word_count)}`);
-	check('success: text contains main content', typeof out.text === 'string' && out.text.includes('main article paragraph'), `got ${JSON.stringify(out.text?.slice(0, 200))}`);
-	check('success: nav clutter removed from text', !out.text.includes('SkipNavLabel'), `got ${JSON.stringify(out.text?.slice(0, 200))}`);
-	check('success: content_html is non-empty HTML', typeof out.content_html === 'string' && out.content_html.length > 0);
-	check('success: language detected', out.language === 'en', `got ${JSON.stringify(out.language)}`);
-	check('success: metadata.author', out.metadata?.author === 'Author Name', `got ${JSON.stringify(out.metadata?.author)}`);
-	check('success: metadata.published', out.metadata?.published === '2026-01-15T10:00:00.000Z' || out.metadata?.published === '2026-01-15T10:00:00Z', `got ${JSON.stringify(out.metadata?.published)}`);
-	check('success: domain', out.domain === 'example.com', `got ${JSON.stringify(out.domain)}`);
-}
-
-// 2. Invalid JSON on stdin.
-const badJson = runBridge('this is not json');
-check('bad json: non-zero exit', badJson.status !== 0);
-check('bad json: no stdout payload', badJson.stdout === '', badJson.stdout);
-check('bad json: stderr diagnostic', badJson.stderr.length > 0);
-
-// 3. Missing html field.
-const noHtml = runBridge(JSON.stringify({ url: 'https://example.com/' }));
-check('missing html: non-zero exit', noHtml.status !== 0);
-check('missing html: stderr diagnostic', noHtml.stderr.length > 0);
-
-// 4. html field of wrong type.
-const wrongType = runBridge(JSON.stringify({ html: 42 }));
-check('wrong html type: non-zero exit', wrongType.status !== 0);
-
-// 5. Oversized input beyond the cap.
-const bigHtml = 'x'.repeat(MAX_INPUT_BYTES + 1024);
-const oversized = runBridge(JSON.stringify({ html: bigHtml }));
-check('oversized: non-zero exit', oversized.status !== 0);
-check('oversized: mentions size in stderr', /size|large|exceed/i.test(oversized.stderr), oversized.stderr);
-
-if (failures) {
-	console.error(`\n${failures} check(s) failed`);
-	process.exit(1);
-}
-console.log('\nall checks passed');
+console.log('Defuddle bridge checks passed');

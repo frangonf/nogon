@@ -2,11 +2,15 @@
 package defuddle
 
 import (
+	"bytes"
+	"errors"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/rs/zerolog/log"
 
 	"github.com/asciimoo/nogon/server/document"
 	"github.com/asciimoo/nogon/server/extractor/sdk"
@@ -89,17 +93,24 @@ func TestMatchAlwaysMatches(t *testing.T) {
 
 func TestExtractSuccess(t *testing.T) {
 	e := newExtractor(t, map[string]any{"binary": buildStub(t)})
-	d := &document.Document{URL: "https://example.com/article", HTML: "<html><body>article</body></html>"}
+	d := &document.Document{URL: "https://example.com/article?token=private-value", HTML: "<html><body>article</body></html>"}
+	var logs bytes.Buffer
+	previous := log.Logger
+	log.Logger = previous.Output(&logs)
+	t.Cleanup(func() { log.Logger = previous })
 
 	result := e.Extract(d)
+	if strings.Contains(logs.String(), "private-value") {
+		t.Error("bridge logged a private URL parameter")
+	}
 	if result.Decision() != sdk.ExtractorSuccess {
 		t.Fatalf("decision = %v, want success (err: %v)", result.Decision(), result.Err())
 	}
 	if d.Title != "Stub Title" {
 		t.Errorf("title = %q, want Stub Title", d.Title)
 	}
-	if d.Text != "stub article text" {
-		t.Errorf("text = %q, want stub article text", d.Text)
+	if want := "alpha\nbeta is the start of the next paragraph.\nline one\nline two"; d.Text != want {
+		t.Errorf("text = %q, want %q", d.Text, want)
 	}
 	for key, want := range map[string]string{
 		"author":      "Stub Author",
@@ -112,6 +123,41 @@ func TestExtractSuccess(t *testing.T) {
 		if got := d.Metadata[key]; got != want {
 			t.Errorf("metadata[%s] = %v, want %v", key, got, want)
 		}
+	}
+}
+
+func TestBridgeInputLimit(t *testing.T) {
+	e := newExtractor(t, map[string]any{"binary": buildStub(t)})
+	// Escaping HTML tags as Unicode would grow this request past 5 MiB.
+	d := &document.Document{HTML: strings.Repeat("<p>x</p>", 200_000)}
+	if got := e.Extract(d); got.Decision() != sdk.ExtractorSuccess {
+		t.Fatalf("valid HTML fell back: %v", got.Err())
+	}
+
+	// A missing executable would produce a different error if we tried to run it.
+	e = newExtractor(t, map[string]any{"binary": filepath.Join(t.TempDir(), "missing")})
+	for _, html := range []string{
+		strings.Repeat("x", maxBridgeInputBytes+1),
+		strings.Repeat("\n", maxBridgeInputBytes/2),
+	} {
+		got := e.Extract(&document.Document{HTML: html})
+		if got.Decision() != sdk.ExtractorFallback || !errors.Is(got.Err(), errInputTooLarge) {
+			t.Errorf("%d input bytes: want size fallback before launch, got %v", len(html), got.Err())
+		}
+	}
+}
+
+func TestEmptyContentFallsBackWithoutMutatingDocument(t *testing.T) {
+	e := newExtractor(t, map[string]any{"binary": buildStub(t)})
+	d := &document.Document{HTML: "<p>EMPTYBRIDGE</p>", Title: "Original", Text: "Saved"}
+	if got := e.Extract(d); got.Decision() != sdk.ExtractorFallback {
+		t.Fatalf("extract decision = %v, want fallback", got.Decision())
+	}
+	if d.Title != "Original" || d.Text != "Saved" || d.Metadata != nil {
+		t.Fatal("document changed on fallback")
+	}
+	if got := e.Preview(d); got.Decision() != sdk.ExtractorFallback {
+		t.Fatalf("preview decision = %v, want fallback after sanitization", got.Decision())
 	}
 }
 

@@ -16,26 +16,23 @@ import (
 	"strings"
 	"time"
 
-	"github.com/rs/zerolog/log"
+	"github.com/PuerkitoBio/goquery"
 
+	"github.com/asciimoo/nogon/config"
+	"github.com/asciimoo/nogon/server/extractor/internal/jobs"
 	"github.com/asciimoo/nogon/server/extractor/sdk"
+	"github.com/asciimoo/nogon/server/extractor/textutil"
 	"github.com/asciimoo/nogon/server/sanitizer"
 )
 
-const (
-	// minWordCount is the floor below which an extraction is considered
-	// unusable and the chain should fall back to the next extractor.
-	minWordCount = 10
-
-	defaultTimeout           = 10
-	defaultMaxConcurrentJobs = 2
-)
+// Shorter results fall back to the next extractor.
+const minWordCount = 10
 
 // DefuddleExtractor extracts article content and metadata from any web page
 // using the defuddle-bridge binary.
 type DefuddleExtractor struct {
 	cfg      *sdk.Config
-	jobSlots chan struct{}
+	jobSlots jobs.Slots
 }
 
 // Compile-time assertion that the extractor satisfies the SDK contract.
@@ -53,98 +50,100 @@ func (e *DefuddleExtractor) Capabilities() sdk.Capabilities {
 	return sdk.Capabilities{Extract: true, Preview: true}
 }
 
-// GetConfig returns the extractor configuration. Defuddle is disabled by
-// default because it requires the external defuddle-bridge binary.
-func (e *DefuddleExtractor) GetConfig() *sdk.Config {
-	if e.cfg == nil {
-		return &sdk.Config{
-			Enable: false,
-			Options: map[string]any{
-				"binary":              "defuddle-bridge",
-				"timeout":             defaultTimeout,
-				"max_concurrent_jobs": defaultMaxConcurrentJobs,
+func (e *DefuddleExtractor) OptionMetadata() []sdk.OptionMetadata {
+	return []sdk.OptionMetadata{
+		{
+			Key:            "binary",
+			Label:          "Executable",
+			Description:    "Defuddle bridge executable selected in the configuration file.",
+			Default:        "defuddle-bridge",
+			Effect:         "runtime",
+			ReadOnlyReason: "Executable selections are file managed.",
+			Schema: config.SettingSchema{
+				Type:        "string",
+				Control:     "secret",
+				Collection:  "none",
+				Sensitivity: "secret",
+				MinLength:   1,
+				MaxLength:   4096,
 			},
-		}
+		},
+		{
+			Key:         "timeout",
+			Label:       "Timeout",
+			Description: "Maximum time to run the Defuddle bridge.",
+			Default:     10,
+			Effect:      "runtime",
+			Schema: config.SettingSchema{
+				Unit:        "seconds",
+				Type:        "integer",
+				Control:     "number",
+				Collection:  "none",
+				Sensitivity: "none",
+				Min:         new(1),
+				Max:         new(86400),
+			},
+		},
+		{
+			Key:         "max_concurrent_jobs",
+			Label:       "Concurrent Defuddle jobs",
+			Description: "Maximum simultaneous bridge processes. Zero allows unlimited jobs.",
+			Default:     2,
+			Effect:      "runtime",
+			Schema: config.SettingSchema{
+				Unit:        "jobs",
+				Type:        "integer",
+				Control:     "number",
+				Collection:  "none",
+				Sensitivity: "none",
+				Min:         new(0),
+				Max:         new(1024),
+			},
+		},
 	}
-	return e.cfg
+}
+
+// GetConfig defaults to disabled because Defuddle requires an external binary.
+func (e *DefuddleExtractor) GetConfig() *sdk.Config {
+	if e.cfg != nil {
+		return e.cfg
+	}
+	cfg := &sdk.Config{Options: make(map[string]any)}
+	for _, option := range e.OptionMetadata() {
+		cfg.Options[option.Key] = option.Default
+	}
+	return cfg
 }
 
 func (e *DefuddleExtractor) SetConfig(c *sdk.Config) error {
-	for k := range c.Options {
-		switch k {
-		case "binary", "timeout", "max_concurrent_jobs":
-		default:
-			return fmt.Errorf("unknown option %q", k)
+	cfg := &sdk.Config{Enable: c.Enable, Options: make(map[string]any)}
+	for _, option := range e.OptionMetadata() {
+		value, ok := c.Options[option.Key]
+		if !ok {
+			value = option.Default
+		}
+		normalized, message := option.Schema.ValidateValue(value)
+		if message != "" {
+			return config.FieldError{Path: "extractors.defuddle.options." + option.Key, Code: "invalid_value", Message: message}
+		}
+		cfg.Options[option.Key] = normalized
+	}
+	for key := range c.Options {
+		if _, ok := cfg.Options[key]; !ok {
+			return fmt.Errorf("unknown option %q", key)
 		}
 	}
-	maxJobs, err := maxConcurrentJobs(c.Options)
-	if err != nil {
-		return err
-	}
-	var jobSlots chan struct{}
-	if maxJobs > 0 {
-		jobSlots = make(chan struct{}, maxJobs)
-	}
-	e.cfg = c
-	e.jobSlots = jobSlots
+	e.cfg = cfg
+	e.jobSlots = jobs.New(cfg.Options["max_concurrent_jobs"].(int))
 	return nil
 }
 
-func maxConcurrentJobs(options map[string]any) (int, error) {
-	value, ok := options["max_concurrent_jobs"]
-	if !ok {
-		return defaultMaxConcurrentJobs, nil
-	}
-	var jobs int
-	switch value := value.(type) {
-	case int:
-		jobs = value
-	case float64:
-		jobs = int(value)
-		if float64(jobs) != value {
-			return 0, errors.New("max_concurrent_jobs must be an integer")
-		}
-	default:
-		return 0, errors.New("max_concurrent_jobs must be an integer")
-	}
-	if jobs < 0 {
-		return 0, errors.New("max_concurrent_jobs must not be negative")
-	}
-	return jobs, nil
-}
-
-func (e *DefuddleExtractor) runJob(ctx context.Context, job func() error) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	jobSlots := e.jobSlots
-	if jobSlots == nil {
-		return job()
-	}
-	select {
-	case jobSlots <- struct{}{}:
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	defer func() { <-jobSlots }()
-	return job()
-}
-
 func (e *DefuddleExtractor) binary() string {
-	if b, ok := e.GetConfig().Options["binary"].(string); ok && b != "" {
-		return b
-	}
-	return "defuddle-bridge"
+	return e.GetConfig().Options["binary"].(string)
 }
 
 func (e *DefuddleExtractor) timeout() time.Duration {
-	switch v := e.GetConfig().Options["timeout"].(type) {
-	case int:
-		return time.Duration(v) * time.Second
-	case float64:
-		return time.Duration(v) * time.Second
-	}
-	return defaultTimeout * time.Second
+	return time.Duration(e.GetConfig().Options["timeout"].(int)) * time.Second
 }
 
 // Match reports whether this extractor should handle the given document.
@@ -152,6 +151,11 @@ func (e *DefuddleExtractor) timeout() time.Duration {
 func (e *DefuddleExtractor) Match(_ *sdk.Document) bool {
 	return true
 }
+
+// The bridge applies this limit to the entire JSON request on stdin.
+const maxBridgeInputBytes = 5 << 20
+
+var errInputTooLarge = fmt.Errorf("defuddle-bridge input exceeds %d bytes", maxBridgeInputBytes)
 
 // bridgeInput is the JSON payload sent to the bridge on stdin.
 type bridgeInput struct {
@@ -162,11 +166,9 @@ type bridgeInput struct {
 // bridgeOutput is the JSON payload the bridge writes to stdout.
 type bridgeOutput struct {
 	Title       string `json:"title"`
-	Text        string `json:"text"`
 	ContentHTML string `json:"content_html"`
 	WordCount   int    `json:"word_count"`
 	Language    string `json:"language"`
-	Domain      string `json:"domain"`
 	Favicon     string `json:"favicon"`
 	Metadata    struct {
 		Author      string `json:"author"`
@@ -180,36 +182,50 @@ type bridgeOutput struct {
 // runBridge executes the defuddle-bridge binary with the page HTML on stdin
 // and decodes its JSON response.
 func (e *DefuddleExtractor) runBridge(ctx context.Context, d *sdk.Document) (bridgeOutput, error) {
-	payload, err := json.Marshal(bridgeInput{URL: d.URL, HTML: d.HTML})
-	if err != nil {
-		return bridgeOutput{}, fmt.Errorf("defuddle-bridge input: %w", err)
+	if len(d.HTML)+len(d.URL) > maxBridgeInputBytes {
+		return bridgeOutput{}, errInputTooLarge
 	}
 
 	var out bridgeOutput
-	var stdout, stderr bytes.Buffer
-	runErr := e.runJob(ctx, func() error {
+	err := e.jobSlots.Run(ctx, func() error {
+		// Encode only after acquiring a slot. The payload goes to stdin, so
+		// escaping HTML tags would just inflate the request.
+		var payload bytes.Buffer
+		enc := json.NewEncoder(&payload)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(bridgeInput{URL: d.URL, HTML: d.HTML}); err != nil {
+			return fmt.Errorf("defuddle-bridge input: %w", err)
+		}
+		if payload.Len() > maxBridgeInputBytes {
+			return errInputTooLarge
+		}
+
 		ctx, cancel := context.WithTimeout(ctx, e.timeout())
 		defer cancel()
 
 		// #nosec G204 -- the binary path is admin-configured, the input
 		// travels over stdin, never argv.
 		cmd := exec.CommandContext(ctx, e.binary())
-		cmd.Stdin = bytes.NewReader(payload)
-		cmd.Stdout = &stdout
-		cmd.Stderr = &stderr
-		log.Debug().Str("URL", d.URL).Str("binary", e.binary()).Msg("defuddle-bridge executing")
-		return cmd.Run()
-	})
-	if runErr != nil {
-		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			return out, fmt.Errorf("defuddle-bridge failed: %w: %s", runErr, msg)
+		cmd.Stdin = &payload
+		stdout, err := cmd.Output()
+		if err != nil {
+			if exit, ok := errors.AsType[*exec.ExitError](err); ok && len(exit.Stderr) > 0 {
+				return fmt.Errorf("defuddle-bridge failed: %w: %s", err, strings.TrimSpace(string(exit.Stderr)))
+			}
+			return fmt.Errorf("defuddle-bridge failed: %w", err)
 		}
-		return out, fmt.Errorf("defuddle-bridge failed: %w", runErr)
-	}
-	if err := json.Unmarshal(stdout.Bytes(), &out); err != nil {
-		return out, fmt.Errorf("defuddle-bridge output: %w", err)
-	}
-	return out, nil
+		if err := json.Unmarshal(stdout, &out); err != nil {
+			return fmt.Errorf("defuddle-bridge output: %w", err)
+		}
+		if out.WordCount < minWordCount {
+			return fmt.Errorf("defuddle-bridge returned only %d words", out.WordCount)
+		}
+		if strings.TrimSpace(out.ContentHTML) == "" {
+			return errors.New("defuddle-bridge returned no content")
+		}
+		return nil
+	})
+	return out, err
 }
 
 func (e *DefuddleExtractor) Extract(d *sdk.Document) sdk.ExtractResult {
@@ -225,14 +241,22 @@ func (e *DefuddleExtractor) ExtractContext(ctx context.Context, d *sdk.Document)
 		}
 		return sdk.ExtractFallback(err)
 	}
-	if out.WordCount < minWordCount {
-		return sdk.ExtractFallback(fmt.Errorf("defuddle-bridge returned only %d words", out.WordCount))
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(out.ContentHTML))
+	if err != nil {
+		return sdk.ExtractFallback(err)
+	}
+	text := textutil.SelectionText(doc.Find("body"))
+	if text == "" {
+		return sdk.ExtractFallback(errors.New("defuddle-bridge returned no indexable text"))
+	}
+	if err := ctx.Err(); err != nil {
+		return sdk.AbortExtraction(err)
 	}
 
 	if out.Title != "" {
 		d.Title = out.Title
 	}
-	d.Text = out.Text
+	d.Text = text
 	if out.Favicon != "" {
 		d.SetFaviconURL(out.Favicon)
 	}
@@ -252,9 +276,6 @@ func (e *DefuddleExtractor) ExtractContext(ctx context.Context, d *sdk.Document)
 	set("image", out.Metadata.Image)
 	set("language", out.Language)
 
-	if err := ctx.Err(); err != nil {
-		return sdk.AbortExtraction(err)
-	}
 	return sdk.Extracted()
 }
 
@@ -272,13 +293,9 @@ func (e *DefuddleExtractor) PreviewContext(ctx context.Context, d *sdk.Document)
 		}
 		return sdk.PreviewFallback(err)
 	}
-	if out.ContentHTML == "" {
-		return sdk.PreviewFallback(errors.New("defuddle-bridge returned no content"))
+	content := sanitizer.SanitizeHTML(out.ContentHTML)
+	if strings.TrimSpace(content) == "" {
+		return sdk.PreviewFallback(errors.New("defuddle-bridge returned no previewable content"))
 	}
-	if out.WordCount < minWordCount {
-		return sdk.PreviewFallback(fmt.Errorf("defuddle-bridge returned only %d words", out.WordCount))
-	}
-	return sdk.Previewed(sdk.PreviewResponse{
-		Content: sanitizer.SanitizeHTML(out.ContentHTML),
-	})
+	return sdk.Previewed(sdk.PreviewResponse{Content: content})
 }

@@ -10,6 +10,7 @@
 //	             extractor's fallback threshold
 //	SCRIPTBRIDGE emit a success payload whose content_html carries a script
 //	             tag, to exercise preview sanitization
+//	EMPTYBRIDGE  return only a script, with a misleading word count
 //	anything else emit a full success payload
 package main
 
@@ -44,14 +45,14 @@ func main() {
 		fmt.Fprintln(os.Stderr, "stub: simulated bridge failure")
 		os.Exit(1)
 	case strings.Contains(in.HTML, "SHORTBRIDGE"):
-		payload = `{"title":"Short","text":"tiny","content_html":"<p>tiny</p>","word_count":3,` +
-			`"language":"en","domain":"example.com","favicon":"","metadata":{"author":"","published":"","site":"","description":"","image":""}}`
+		payload = `{"title":"Short","content_html":"<p>tiny</p>","word_count":1}`
 	case strings.Contains(in.HTML, "SCRIPTBRIDGE"):
-		payload = `{"title":"Script","text":"scripted","content_html":"<p>scripted</p><script>alert(1)</script>",` +
-			`"word_count":20,"language":"en","domain":"example.com","favicon":"","metadata":{"author":"","published":"","site":"","description":"","image":""}}`
+		payload = `{"title":"Script","content_html":"<p>scripted</p><script>alert(1)</script>","word_count":20}`
+	case strings.Contains(in.HTML, "EMPTYBRIDGE"):
+		payload = `{"title":"Empty","content_html":"<script>alert(1)</script>","word_count":20}`
 	default:
-		payload = `{"title":"Stub Title","text":"stub article text","content_html":"<p>stub article text</p>",` +
-			`"word_count":42,"language":"en","domain":"example.com","favicon":"https://example.com/favicon.ico",` +
+		payload = `{"title":"Stub Title","content_html":"<code>alpha</code><p>beta is the start of the next paragraph.</p><pre>line one\nline two</pre>",` +
+			`"word_count":13,"language":"en","favicon":"https://example.com/favicon.ico",` +
 			`"metadata":{"author":"Stub Author","published":"2026-01-15T10:00:00Z","site":"Example",` +
 			`"description":"Stub description","image":"https://example.com/img.png"}}`
 	}

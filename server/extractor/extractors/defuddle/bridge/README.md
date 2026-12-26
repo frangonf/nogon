@@ -1,33 +1,30 @@
 # defuddle-bridge
 
-Standalone [defuddle](https://github.com/kepano/defuddle) wrapper used by the
-Hister `Defuddle` extractor. Speaks a simple JSON protocol over stdin/stdout
-so the Go side can shell out to it the same way the `ytdlp` extractor shells
-out to `yt-dlp`.
+Nogon runs [Defuddle](https://github.com/kepano/defuddle) in a separate
+process. The bridge extracts content from the saved HTML with Defuddle's
+network-backed extractors disabled.
 
 ## Protocol
 
-Input: one JSON object on **stdin** (never argv, so page content does not
-leak through process listings and is not bound by argument size limits):
+Send a single JSON object to stdin. The entire UTF-8 encoded object, including
+the URL and JSON escaping, must fit in 5 MiB. The bridge reads page content
+from stdin to keep it out of process listings.
 
 ```json
 {"url": "https://example.com/article", "html": "<!doctype html>..."}
 ```
 
-- `html` (required): full page HTML as served/captured
-- `url` (optional): page URL, used for relative link resolution and extractor
-  matching
+The `html` field must be a non-empty string. The optional `url` lets Defuddle
+resolve relative links and select a site-specific extractor.
 
-Output on success (exit 0): one JSON object on stdout:
+On success the bridge writes one JSON object to stdout and exits with code 0.
 
 ```json
 {
   "title": "…",
-  "text": "block-aware plain text of the main content",
-  "content_html": "sanitized HTML of the main content",
-  "word_count": 123,
+  "content_html": "<p>Extracted article content</p>",
+  "word_count": 3,
   "language": "en",
-  "domain": "example.com",
   "favicon": "https://example.com/favicon.ico",
   "metadata": {
     "author": "…",
@@ -39,25 +36,31 @@ Output on success (exit 0): one JSON object on stdout:
 }
 ```
 
-On failure: a diagnostic on stderr, no stdout payload, non-zero exit.
-Input is capped at 5 MiB.
+Treat `content_html` as **unsanitized HTML**. The Go extractor derives plain
+text for indexing and sanitizes the HTML before rendering a preview.
 
-## Build
+On failure the bridge writes a diagnostic to stderr, leaves stdout empty and
+exits with a non-zero status.
 
-```bash
-npm install
-npm run build   # → dist/defuddle-bridge
-```
+## Build and test
 
-With [bun](https://bun.sh) available this produces a standalone binary. The
-esbuild fallback produces a single-file Node.js script (requires node >= 20)
-with the same protocol.
-
-## Test
+Run these commands from this directory with Node.js 20.19 or later.
 
 ```bash
+npm ci
 npm test
+npm run build
+npm test -- ./dist/defuddle-bridge
 ```
 
-Runs protocol-level smoke tests as a child process: success shape, clutter
-removal, and failure semantics.
+With [Bun](https://bun.sh) installed, the build produces a standalone
+executable. On Windows, use Bun and point Nogon to `dist/defuddle-bridge.exe`.
+On Linux and macOS, the esbuild fallback produces a script that requires
+Node.js 20.19 or later at runtime.
+
+When upgrading a standalone installation, update Nogon before replacing an
+older bridge. Older versions of the extractor expect the bridge to return
+plain text as well as HTML.
+
+The tests cover extraction, metadata and invalid input. They also run the
+source with a mocked `fetch` to check that extraction stays offline.
