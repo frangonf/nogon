@@ -44,6 +44,10 @@ type automaticExtractor struct {
 
 func (e *automaticExtractor) Name() string { return "Automatic" }
 
+func (e *automaticExtractor) Extract(d *sdk.Document) sdk.ExtractResult {
+	return e.ExtractContext(context.Background(), d)
+}
+
 // Only the selected parser may change the document, including its favicon
 // and the metadata populated by earlier enrichers.
 func (e *automaticExtractor) ExtractContext(ctx context.Context, d *sdk.Document) sdk.ExtractResult {
@@ -86,6 +90,10 @@ func (e *automaticExtractor) ExtractContext(ctx context.Context, d *sdk.Document
 	}
 	*d = primary
 	return sdk.Extracted()
+}
+
+func (e *automaticExtractor) Preview(d *sdk.Document) sdk.PreviewResult {
+	return e.PreviewContext(context.Background(), d)
 }
 
 func (e *automaticExtractor) PreviewContext(ctx context.Context, d *sdk.Document) sdk.PreviewResult {

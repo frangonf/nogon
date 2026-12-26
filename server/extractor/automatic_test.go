@@ -120,13 +120,13 @@ func TestAutomaticPreservesReadabilityOnFailedOrWorseRetry(t *testing.T) {
 				return sdk.Previewed(sdk.PreviewResponse{Content: "<p>Unrelated text</p>"})
 			},
 		}
-		r := useExtractors(t, &automaticExtractor{reader, bridge})
-		if err := r.Extract(&d); err != nil || !reflect.DeepEqual(d, want) {
-			t.Fatalf("lost original extraction (failure %t): %v", fail, err)
+		e := &automaticExtractor{reader, bridge}
+		if result := e.Extract(&d); result.Decision() != sdk.ExtractorSuccess || !reflect.DeepEqual(d, want) {
+			t.Fatalf("lost original extraction (failure %t): %v", fail, result.Err())
 		}
-		view, err := r.Preview(&d, "")
-		if err != nil || view != reader.Preview(&d).Response() || calls != 2 {
-			t.Fatalf("lost original preview or unexpected retries (failure %t, calls %d): %v", fail, calls, err)
+		view := e.Preview(&d)
+		if view.Decision() != sdk.ExtractorSuccess || view.Response() != reader.Preview(&d).Response() || calls != 2 {
+			t.Fatalf("lost original preview or unexpected retries (failure %t, calls %d): %v", fail, calls, view.Err())
 		}
 	}
 }
